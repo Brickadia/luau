@@ -1796,8 +1796,8 @@ TypeFunctionReductionResult<TypeId> keyofFunctionImpl(
         return {std::nullopt, Reduction::Erroneous, {}, {}};
 
     // this is sort of atrocious, but we're trying to reject any type that has not normalized to a table or a union of tables.
-    if (normTy->hasTops() || normTy->hasBooleans() || normTy->hasErrors() || normTy->hasNils() || normTy->hasNumbers() || normTy->hasStrings() ||
-        normTy->hasThreads() || normTy->hasBuffers() || normTy->hasFunctions() || normTy->hasTyvars())
+    if (normTy->hasTops() || normTy->hasBooleans() || normTy->hasErrors() || normTy->hasNils() || normTy->hasNumbers() || normTy->hasIntegers() ||
+        normTy->hasStrings() || normTy->hasThreads() || normTy->hasBuffers() || normTy->hasFunctions() || normTy->hasTyvars())
         return {std::nullopt, Reduction::Erroneous, {}, {}};
 
     // We're going to collect the keys in here, and we use optional strings
@@ -2142,8 +2142,8 @@ TypeFunctionReductionResult<TypeId> indexFunctionImpl(
 
     // we're trying to reject any type that has not normalized to a table or extern type or a union of tables or extern types.
     if (indexeeNormTy->hasTops() || indexeeNormTy->hasBooleans() || indexeeNormTy->hasErrors() || indexeeNormTy->hasNils() ||
-        indexeeNormTy->hasNumbers() || indexeeNormTy->hasStrings() || indexeeNormTy->hasThreads() || indexeeNormTy->hasBuffers() ||
-        indexeeNormTy->hasFunctions() || indexeeNormTy->hasTyvars())
+        indexeeNormTy->hasNumbers() || indexeeNormTy->hasIntegers() || indexeeNormTy->hasStrings() || indexeeNormTy->hasThreads() ||
+        indexeeNormTy->hasBuffers() || indexeeNormTy->hasFunctions() || indexeeNormTy->hasTyvars())
         return {std::nullopt, Reduction::Erroneous, {}, {}};
 
     TypeId indexerTy = follow(typeParams.at(1));
@@ -2315,8 +2315,8 @@ TypeFunctionReductionResult<TypeId> setmetatableTypeFunction(
 
     // we're trying to reject any type that has not normalized to a table or a union/intersection of tables.
     if (targetNorm->hasTops() || targetNorm->hasBooleans() || targetNorm->hasErrors() || targetNorm->hasNils() || targetNorm->hasNumbers() ||
-        targetNorm->hasStrings() || targetNorm->hasThreads() || targetNorm->hasBuffers() || targetNorm->hasFunctions() || targetNorm->hasTyvars() ||
-        targetNorm->hasExternTypes())
+        targetNorm->hasIntegers() || targetNorm->hasStrings() || targetNorm->hasThreads() || targetNorm->hasBuffers() || targetNorm->hasFunctions() ||
+        targetNorm->hasTyvars() || targetNorm->hasExternTypes())
         return {std::nullopt, Reduction::Erroneous, {}, {}};
 
     // Having the metatable type be a pending table does not block dispatch.

@@ -30,6 +30,7 @@ LUAU_FASTFLAGVARIABLE(LuauReworkSubtypingSubstitutions2)
 LUAU_FASTFLAGVARIABLE(LuauErrorSuppressionForIndexers)
 LUAU_FASTFLAGVARIABLE(LuauSubtypingSharedIterationCount)
 LUAU_FASTFLAG(LuauErrorSuppressionIncludedInGenerics)
+LUAU_FASTFLAG(LuauIntegerType2)
 
 namespace Luau
 {
@@ -3435,6 +3436,8 @@ SubtypingResult Subtyping::isCovariantWith(
     result.andAlso(isCovariantWith(env, subNorm->errors, superNorm->errors, scope));
     result.andAlso(isCovariantWith(env, subNorm->nils, superNorm->nils, scope));
     result.andAlso(isCovariantWith(env, subNorm->numbers, superNorm->numbers, scope));
+    if (FFlag::LuauIntegerType2)
+        result.andAlso(isCovariantWith(env, subNorm->integers, superNorm->integers, scope));
     if (FFlag::LuauRefactorStringSemanticSubtyping)
     {
         auto subResult = std::make_unique<SubtypingResult>(SubtypingResult{false});

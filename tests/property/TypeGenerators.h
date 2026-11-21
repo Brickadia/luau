@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include "Luau/Common.h"
 #include "Luau/ToString.h"
 #include "Luau/TypeArena.h"
 
@@ -11,6 +12,8 @@
 #include <string>
 #include <tuple>
 #include <vector>
+
+LUAU_FASTFLAG(LuauIntegerType2)
 
 namespace Luau
 {
@@ -30,6 +33,20 @@ struct Arbitrary<Luau::PrimitiveType::Type>
     static Gen<Luau::PrimitiveType::Type> arbitrary()
     {
         using Luau::PrimitiveType;
+        if (FFlag::LuauIntegerType2)
+        {
+            return gen::element(
+                PrimitiveType::NilType,
+                PrimitiveType::Boolean,
+                PrimitiveType::Number,
+                PrimitiveType::Integer,
+                PrimitiveType::String,
+                PrimitiveType::Thread,
+                PrimitiveType::Function,
+                PrimitiveType::Table,
+                PrimitiveType::Buffer
+            );
+        }
         return gen::element(
             PrimitiveType::NilType,
             PrimitiveType::Boolean,
