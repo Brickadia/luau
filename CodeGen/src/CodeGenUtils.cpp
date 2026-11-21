@@ -395,17 +395,17 @@ Closure* callNamecall(lua_State* L, const Instruction* pc, StkId base, TValue* k
         StkId ra = VM_REG(LUAU_INSN_A(insn));
         StkId rb = VM_REG(LUAU_INSN_B(insn));
 
-        if (ttisuserdata(rb))
+        int utag;
+        void* udata;
+        lua_UdataDirectAccessData* udatadirect = luaE_udatadirect(L->global, rb, &utag, &udata);
+        if (LUAU_LIKELY(udatadirect != nullptr))
         {
-            int utag = uvalue(rb)->tag;
-            lua_UdataDirectAccessData& udatadirect = L->global->udatadirect[utag];
-            lua_UserdataDirectNamecall onudatanamecall = udatadirect.namecall;
-            TValue* tm = &udatadirect.namecalltm;
+            lua_UserdataDirectNamecall onudatanamecall = udatadirect->namecall;
+            TValue* tm = &udatadirect->namecalltm;
 
             if (LUAU_LIKELY(onudatanamecall != nullptr && !ttisnil(tm)))
             {
                 TString* name = tsvalue(VM_KV(kidx));
-                void* udata = uvalue(rb)->data;
 
                 // note: order of copies allows rb to alias ra+1 or ra
                 setobj2s(L, ra + 1, rb);
@@ -567,17 +567,16 @@ const Instruction* executeGETTABLEKS(lua_State* L, const Instruction* pc, StkId 
         TValue* kv = VM_KV(kidx);
         LUAU_ASSERT(ttisstring(kv));
 
-        if (LUAU_LIKELY(ttisuserdata(rb)))
+        int utag;
+        void* udata;
+        lua_UdataDirectAccessData* udatadirect = luaE_udatadirect(L->global, rb, &utag, &udata);
+        if (LUAU_LIKELY(udatadirect != nullptr))
         {
-            int utag = uvalue(rb)->tag;
-            lua_UdataDirectAccessData& udatadirect = L->global->udatadirect[utag];
-            lua_UserdataDirectAccess onudataindex = udatadirect.index;
-            TValue* tm = &udatadirect.indextm;
+            lua_UserdataDirectAccess onudataindex = udatadirect->index;
+            TValue* tm = &udatadirect->indextm;
 
             if (LUAU_LIKELY(onudataindex != nullptr && !ttisnil(tm)))
             {
-                void* udata = uvalue(rb)->data;
-
                 // note: it's safe to push arguments past top for complicated reasons (see top of the file)
                 LUAU_ASSERT(L->top + 3 < L->stack + L->stacksize);
                 StkId top = L->top;
@@ -707,7 +706,8 @@ const Instruction* executeGETTABLEKS(lua_State* L, const Instruction* pc, StkId 
 
         // fast-path: user data with C __index TM
         const TValue* fn = 0;
-        if (ttisuserdata(rb) && (fn = fasttm(L, uvalue(rb)->metatable, TM_INDEX)) && ttisfunction(fn) && clvalue(fn)->isC)
+        LuaTable* mt = luaE_udatamt(L->global, rb);
+        if (mt && (fn = fasttm(L, mt, TM_INDEX)) && ttisfunction(fn) && clvalue(fn)->isC)
         {
             // note: it's safe to push arguments past top for complicated reasons (see top of the file)
             LUAU_ASSERT(L->top + 3 < L->stack + L->stacksize);
@@ -787,17 +787,16 @@ const Instruction* executeSETTABLEKS(lua_State* L, const Instruction* pc, StkId 
         TValue* kv = VM_KV(kidx);
         LUAU_ASSERT(ttisstring(kv));
 
-        if (LUAU_LIKELY(ttisuserdata(rb)))
+        int utag;
+        void* udata;
+        lua_UdataDirectAccessData* udatadirect = luaE_udatadirect(L->global, rb, &utag, &udata);
+        if (LUAU_LIKELY(udatadirect != nullptr))
         {
-            int utag = uvalue(rb)->tag;
-            lua_UdataDirectAccessData& udatadirect = L->global->udatadirect[utag];
-            lua_UserdataDirectAccess onudatanewindex = udatadirect.newindex;
-            TValue* tm = &udatadirect.newindextm;
+            lua_UserdataDirectAccess onudatanewindex = udatadirect->newindex;
+            TValue* tm = &udatadirect->newindextm;
 
             if (LUAU_LIKELY(onudatanewindex != nullptr && !ttisnil(tm)))
             {
-                void* udata = uvalue(rb)->data;
-
                 // note: it's safe to push arguments past top for complicated reasons (see top of the file)
                 LUAU_ASSERT(L->top + 4 < L->stack + L->stacksize);
                 StkId top = L->top;
@@ -879,7 +878,8 @@ const Instruction* executeSETTABLEKS(lua_State* L, const Instruction* pc, StkId 
     {
         // fast-path: user data with C __newindex TM
         const TValue* fn = 0;
-        if (ttisuserdata(rb) && (fn = fasttm(L, uvalue(rb)->metatable, TM_NEWINDEX)) && ttisfunction(fn) && clvalue(fn)->isC)
+        LuaTable* mt = luaE_udatamt(L->global, rb);
+        if (mt && (fn = fasttm(L, mt, TM_NEWINDEX)) && ttisfunction(fn) && clvalue(fn)->isC)
         {
             // note: it's safe to push arguments past top for complicated reasons (see top of the file)
             LUAU_ASSERT(L->top + 4 < L->stack + L->stacksize);
@@ -934,7 +934,7 @@ const Instruction* executeNAMECALL(lua_State* L, const Instruction* pc, StkId ba
     }
     else
     {
-        LuaTable* mt = ttisuserdata(rb) ? uvalue(rb)->metatable : L->global->mt[ttype(rb)];
+        LuaTable* mt = ttisuserdata(rb) ? uvalue(rb)->metatable : ttislightuserdata(rb) ? luaE_lightuserdatamt(L->global, rb) : L->global->mt[ttype(rb)];
         const TValue* tmi = 0;
 
         // fast-path: metatable with __namecall
@@ -1040,7 +1040,7 @@ const Instruction* executeFORGPREP(lua_State* L, const Instruction* pc, StkId ba
     }
     else
     {
-        LuaTable* mt = ttistable(ra) ? hvalue(ra)->metatable : ttisuserdata(ra) ? uvalue(ra)->metatable : cast_to(LuaTable*, NULL);
+        LuaTable* mt = ttistable(ra) ? hvalue(ra)->metatable : luaE_udatamt(L->global, ra);
 
         if (const TValue* fn = fasttm(L, mt, TM_ITER))
         {
