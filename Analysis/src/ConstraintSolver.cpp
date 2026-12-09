@@ -1458,6 +1458,17 @@ bool ConstraintSolver::tryDispatch(const TypeAliasExpansionConstraint& c, NotNul
     for (TypePackId arg : packArguments)
         queuer.run(arg);
 
+    // [BR] A non-table parameterized alias (AssetId<T> = string) names a copy of its type. The target may be an argument or shared.
+    if (canCarryAliasOrigin(target))
+    {
+        TypeId named = arena->addType(target->ty);
+        asMutable(named)->documentationSymbol = target->documentationSymbol;
+        asMutable(named)->aliasOrigin = TypeAliasOrigin{petv->name.value, typeArguments, packArguments};
+        bindResult(named);
+        instantiatedAliases[signature] = named;
+        return true;
+    }
+
     if (target->persistent || target->owningArena != arena)
     {
         bindResult(target);

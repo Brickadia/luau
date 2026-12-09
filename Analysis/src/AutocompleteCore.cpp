@@ -64,7 +64,8 @@ static bool alreadyHasParens(const std::vector<AstNode*>& nodes)
     return false;
 }
 
-static ParenthesesRecommendation getParenRecommendationForFunc(const FunctionType* func, const std::vector<AstNode*>& nodes)
+static ParenthesesRecommendation getParenRecommendationForFunc(
+    const FunctionType* func, const std::vector<AstNode*>& nodes, bool forceImplicitSelf = false)
 {
     if (alreadyHasParens(nodes))
     {
@@ -72,7 +73,7 @@ static ParenthesesRecommendation getParenRecommendationForFunc(const FunctionTyp
     }
 
     auto idxExpr = nodes.back()->as<AstExprIndexName>();
-    bool hasImplicitSelf = idxExpr && idxExpr->op == ':';
+    bool hasImplicitSelf = forceImplicitSelf || (idxExpr && idxExpr->op == ':');
     auto [argTypes, argVariadicPack] = Luau::flatten(func->argTypes);
 
     if (argVariadicPack.has_value() && isVariadic(*argVariadicPack))
@@ -82,7 +83,8 @@ static ParenthesesRecommendation getParenRecommendationForFunc(const FunctionTyp
     return noArgFunction ? ParenthesesRecommendation::CursorAfter : ParenthesesRecommendation::CursorInside;
 }
 
-static ParenthesesRecommendation getParenRecommendationForIntersect(const IntersectionType* intersect, const std::vector<AstNode*>& nodes)
+static ParenthesesRecommendation getParenRecommendationForIntersect(
+    const IntersectionType* intersect, const std::vector<AstNode*>& nodes, bool forceImplicitSelf = false)
 {
     ParenthesesRecommendation rec = ParenthesesRecommendation::None;
     for (Luau::TypeId partId : intersect->parts)
@@ -90,7 +92,7 @@ static ParenthesesRecommendation getParenRecommendationForIntersect(const Inters
         partId = follow(partId);
         if (auto partFunc = Luau::get<FunctionType>(partId))
         {
-            rec = std::max(rec, getParenRecommendationForFunc(partFunc, nodes));
+            rec = std::max(rec, getParenRecommendationForFunc(partFunc, nodes, forceImplicitSelf));
         }
         else
         {
@@ -100,7 +102,8 @@ static ParenthesesRecommendation getParenRecommendationForIntersect(const Inters
     return rec;
 }
 
-static ParenthesesRecommendation getParenRecommendation(TypeId id, const std::vector<AstNode*>& nodes, TypeCorrectKind typeCorrect)
+static ParenthesesRecommendation getParenRecommendation(
+    TypeId id, const std::vector<AstNode*>& nodes, TypeCorrectKind typeCorrect, bool forceImplicitSelf = false)
 {
     // If element is already type-correct, even a function should be inserted without parenthesis
     if (typeCorrect == TypeCorrectKind::Correct)
@@ -109,11 +112,11 @@ static ParenthesesRecommendation getParenRecommendation(TypeId id, const std::ve
     id = Luau::follow(id);
     if (auto func = get<FunctionType>(id))
     {
-        return getParenRecommendationForFunc(func, nodes);
+        return getParenRecommendationForFunc(func, nodes, forceImplicitSelf);
     }
     else if (auto intersect = get<IntersectionType>(id))
     {
-        return getParenRecommendationForIntersect(intersect, nodes);
+        return getParenRecommendationForIntersect(intersect, nodes, forceImplicitSelf);
     }
     return ParenthesesRecommendation::None;
 }
@@ -366,8 +369,9 @@ static void autocompleteProps(
         // a valid call: strong match on `hasSelf` or first-arg compatibility.
         auto isCompatibleCall = [typeArena, builtinTypes, &module, rootTy](const FunctionType* ftv, bool callWithSelf) -> bool
         {
+            const bool methodHasSelf = ftv->hasSelf || (!ftv->argNames.empty() && ftv->argNames[0] && ftv->argNames[0]->name == "self");
             // Strong match with definition is a success
-            if (callWithSelf == ftv->hasSelf)
+            if (callWithSelf == methodHasSelf)
                 return true;
             // Calls on extern types require strict match between how function is declared and how it's called
             if (get<ExternType>(rootTy))
@@ -438,13 +442,14 @@ static void autocompleteProps(
                                                   ? TypeCorrectKind::Correct
                                                   : checkTypeCorrectKind(module, typeArena, builtinTypes, nodes.back(), {{}, {}}, type);
 
-                ParenthesesRecommendation parens =
-                    indexType == PropIndexType::Key ? ParenthesesRecommendation::None : getParenRecommendation(ty, nodes, typeCorrect);
-
                 IndexerStatus s = classifyIndexer(type);
                 const bool replaceDot = (s == IndexerStatus::WrongConvertibleToColon);
                 const bool wrong = (s == IndexerStatus::WrongOther);
                 const bool withSelf = replaceDot ? true : (indexType == PropIndexType::Colon);
+
+                ParenthesesRecommendation parens = indexType == PropIndexType::Key
+                                                       ? ParenthesesRecommendation::None
+                                                       : getParenRecommendation(ty, nodes, typeCorrect, /* forceImplicitSelf= */ replaceDot);
 
                 result[stringSingleton->value] = AutocompleteEntry{
                     AutocompleteEntryKind::String,
@@ -483,15 +488,14 @@ static void autocompleteProps(
                                                   ? TypeCorrectKind::Correct
                                                   : checkTypeCorrectKind(module, typeArena, builtinTypes, nodes.back(), {{}, {}}, type);
 
-                ParenthesesRecommendation parens =
-                    indexType == PropIndexType::Key ? ParenthesesRecommendation::None : getParenRecommendation(type, nodes, typeCorrect);
-
-                bool replaceDot = false;
-                bool wrong = false;
                 IndexerStatus s = classifyIndexer(type);
-                replaceDot = (s == IndexerStatus::WrongConvertibleToColon);
-                wrong = (s == IndexerStatus::WrongOther);
-                bool withSelf = replaceDot ? true : (indexType == PropIndexType::Colon);
+                const bool replaceDot = (s == IndexerStatus::WrongConvertibleToColon);
+                const bool wrong = (s == IndexerStatus::WrongOther);
+                const bool withSelf = replaceDot ? true : (indexType == PropIndexType::Colon);
+
+                ParenthesesRecommendation parens = indexType == PropIndexType::Key
+                                                       ? ParenthesesRecommendation::None
+                                                       : getParenRecommendation(type, nodes, typeCorrect, /* forceImplicitSelf= */ replaceDot);
 
                 result[name] = AutocompleteEntry{
                     AutocompleteEntryKind::Property,

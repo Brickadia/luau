@@ -26,6 +26,7 @@ LUAU_FASTINTVARIABLE(LuauTypeMaximumStringifierLength, 500)
 LUAU_FASTINTVARIABLE(LuauTableTypeMaximumStringifierLength, 0)
 LUAU_FASTINT(LuauTypeInferRecursionLimit)
 LUAU_FASTFLAG(LuauInstantiateInSubtyping)
+LUAU_FASTFLAGVARIABLE(DebugLuauAliasOrigins)
 
 namespace Luau
 {
@@ -898,6 +899,18 @@ TypePackId BuiltinTypes::errorRecoveryTypePack(TypePackId guess) const
     return guess;
 }
 
+bool canCarryAliasOrigin(TypeId ty)
+{
+    if (!FFlag::DebugLuauAliasOrigins)
+        return false;
+
+    // nil and table are compared by pointer against the builtin types, as are any, unknown and never.
+    if (const PrimitiveType* ptv = get<PrimitiveType>(ty))
+        return ptv->type != PrimitiveType::NilType && ptv->type != PrimitiveType::Table;
+
+    return get<SingletonType>(ty) || get<FunctionType>(ty) || get<UnionType>(ty) || get<IntersectionType>(ty) || get<NegationType>(ty);
+}
+
 void persist(TypeId ty)
 {
     VecDeque<TypeId> queue{ty};
@@ -911,6 +924,14 @@ void persist(TypeId ty)
             continue;
 
         asMutable(t)->persistent = true;
+
+        if (t->aliasOrigin)
+        {
+            for (TypeId param : t->aliasOrigin->typeParams)
+                queue.push_back(param);
+            for (TypePackId packParam : t->aliasOrigin->typePackParams)
+                persist(packParam);
+        }
 
         if (auto btv = get<BoundType>(t))
             queue.push_back(btv->boundTo);

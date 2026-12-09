@@ -165,6 +165,7 @@ public:
 
         TypeId target = arena->addType(ty->ty);
         asMutable(target)->documentationSymbol = ty->documentationSymbol;
+        asMutable(target)->aliasOrigin = ty->aliasOrigin;
 
         if (auto generic = getMutable<GenericType>(target))
             generic->scope = nullptr;
@@ -222,6 +223,14 @@ private:
 
     void cloneChildren(TypeId ty)
     {
+        if (asMutable(ty)->aliasOrigin)
+        {
+            for (TypeId& param : asMutable(ty)->aliasOrigin->typeParams)
+                param = shallowClone(param);
+            for (TypePackId& packParam : asMutable(ty)->aliasOrigin->typePackParams)
+                packParam = shallowClone(packParam);
+        }
+
         return visit(
             [&](auto&& t)
             {
@@ -510,6 +519,7 @@ public:
 
         TypeId target = arena->addType(ty->ty);
         asMutable(target)->documentationSymbol = ty->documentationSymbol;
+        asMutable(target)->aliasOrigin = ty->aliasOrigin;
 
         if (auto generic = getMutable<GenericType>(target))
             generic->scope = nullptr;

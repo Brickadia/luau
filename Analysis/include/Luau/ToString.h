@@ -13,6 +13,7 @@
 
 LUAU_FASTINT(LuauTableTypeMaximumStringifierLength)
 LUAU_FASTINT(LuauTypeMaximumStringifierLength)
+LUAU_FASTFLAG(DebugLuauAliasOrigins)
 
 namespace Luau
 {
@@ -44,10 +45,12 @@ struct ToStringOptions
     bool functionTypeArguments = false;           // If true, output function type argument names when they are available
     bool hideTableKind = false;                   // If true, all tables will be surrounded with plain '{}'
     bool hideNamedFunctionTypeParameters = false; // If true, type parameters of functions will be hidden at top-level.
-    bool hideFunctionSelfArgument = false;        // If true, `self: X` will be omitted from the function signature if the function has self
+    bool hideFunctionSelfArgument = false;        // [BR] If true, the first argument is omitted from the function signature, as in a method call
     bool hideTableAliasExpansions = false;        // If true, all table aliases will not be expanded
     bool useQuestionMarks = true;                 // If true, use a postfix ? for options, else write them out as unions that include nil.
     bool ignoreSyntheticName = false;             // If true, ignore synthetic names on table types.
+    bool declarationOrder = false;                // [BR] If true, a table's properties are in the order they were declared in, where that is known.
+    bool aliasNames = FFlag::DebugLuauAliasOrigins; // [BR] If true, a non-table alias prints as its name and arguments where a table alias would.
     size_t maxTableLength = size_t(FInt::LuauTableTypeMaximumStringifierLength); // Only applied to TableTypes
     size_t maxTypeLength = size_t(FInt::LuauTypeMaximumStringifierLength);
     size_t compositeTypesSingleLineLimit = 5; // The number of type elements permitted on a single line when printing type unions/intersections

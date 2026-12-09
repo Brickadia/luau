@@ -406,7 +406,9 @@ void registerBuiltinGlobals(Frontend& frontend, GlobalTypes& globals, bool typeC
     // next<K, V>(t: Table<K, V>, i: K?) -> (K?, V)
     TypePackId nextArgsTypePack = arena.addTypePack(TypePack{{mapOfKtoV, makeOption(builtinTypes, arena, genericK)}});
     TypePackId nextRetsTypePack = arena.addTypePack(TypePack{{makeOption(builtinTypes, arena, genericK), genericV}});
-    addGlobalBinding(globals, "next", arena.addType(FunctionType{{genericK, genericV}, {}, nextArgsTypePack, nextRetsTypePack}), "@luau");
+    FunctionType nextFuncTy{{genericK, genericV}, {}, nextArgsTypePack, nextRetsTypePack};
+    nextFuncTy.argNames = {FunctionArgument{"t", {}}, FunctionArgument{"i", {}}};
+    addGlobalBinding(globals, "next", arena.addType(std::move(nextFuncTy)), "@luau");
 
     TypePackId pairsArgsTypePack = arena.addTypePack({mapOfKtoV});
 
@@ -414,7 +416,9 @@ void registerBuiltinGlobals(Frontend& frontend, GlobalTypes& globals, bool typeC
     TypePackId pairsReturnTypePack = arena.addTypePack(TypePack{{pairsNext, mapOfKtoV, builtinTypes->nilType}});
 
     // pairs<K, V>(t: Table<K, V>) -> ((Table<K, V>, K?) -> (K, V), Table<K, V>, nil)
-    addGlobalBinding(globals, "pairs", arena.addType(FunctionType{{genericK, genericV}, {}, pairsArgsTypePack, pairsReturnTypePack}), "@luau");
+    FunctionType pairsFuncTy{{genericK, genericV}, {}, pairsArgsTypePack, pairsReturnTypePack};
+    pairsFuncTy.argNames = {FunctionArgument{"t", {}}};
+    addGlobalBinding(globals, "pairs", arena.addType(std::move(pairsFuncTy)), "@luau");
 
     TypeId genericMT = arena.addType(GenericType{globalScope, "MT", Polarity::Mixed});
 
@@ -429,12 +433,12 @@ void registerBuiltinGlobals(Frontend& frontend, GlobalTypes& globals, bool typeC
     {
         // getmetatable : <T>(T) -> getmetatable<T>
         TypeId getmtReturn = arena.addType(TypeFunctionInstanceType{builtinTypes->typeFunctions->getmetatableFunc, {genericT}});
-        addGlobalBinding(globals, "getmetatable", makeFunction(arena, std::nullopt, {genericT}, {}, {genericT}, {getmtReturn}), "@luau");
+        addGlobalBinding(globals, "getmetatable", makeFunction(arena, std::nullopt, {genericT}, {}, {genericT}, {"value"}, {getmtReturn}), "@luau");
     }
     else
     {
         // getmetatable : <MT>({ @metatable MT, {+ +} }) -> MT
-        addGlobalBinding(globals, "getmetatable", makeFunction(arena, std::nullopt, {genericMT}, {}, {tableMetaMT}, {genericMT}), "@luau");
+        addGlobalBinding(globals, "getmetatable", makeFunction(arena, std::nullopt, {genericMT}, {}, {tableMetaMT}, {"value"}, {genericMT}), "@luau");
     }
 
     if (frontend.getLuauSolverMode() == SolverMode::New)
@@ -442,24 +446,22 @@ void registerBuiltinGlobals(Frontend& frontend, GlobalTypes& globals, bool typeC
         // setmetatable<T: {}, MT>(T, MT) -> setmetatable<T, MT>
         TypeId setmtReturn = arena.addType(TypeFunctionInstanceType{builtinTypes->typeFunctions->setmetatableFunc, {genericT, genericMT}});
         addGlobalBinding(
-            globals, "setmetatable", makeFunction(arena, std::nullopt, {genericT, genericMT}, {}, {genericT, genericMT}, {setmtReturn}), "@luau"
+            globals,
+            "setmetatable",
+            makeFunction(arena, std::nullopt, {genericT, genericMT}, {}, {genericT, genericMT}, {"t", "mt"}, {setmtReturn}),
+            "@luau"
         );
     }
     else
     {
-        // clang-format off
-        // setmetatable<T: {}, MT>(T, MT) -> { @metatable MT, T }
-        addGlobalBinding(globals, "setmetatable",
-            arena.addType(
-                FunctionType{
-                    {genericMT},
-                    {},
-                    arena.addTypePack(TypePack{{tabTy, genericMT}}),
-                    arena.addTypePack(TypePack{{tableMetaMT}})
-                }
-            ), "@luau"
-        );
-        // clang-format on
+        FunctionType setmtFuncTy{
+            {genericMT},
+            {},
+            arena.addTypePack(TypePack{{tabTy, genericMT}}),
+            arena.addTypePack(TypePack{{tableMetaMT}})
+        };
+        setmtFuncTy.argNames = {FunctionArgument{"t", {}}, FunctionArgument{"mt", {}}};
+        addGlobalBinding(globals, "setmetatable", arena.addType(std::move(setmtFuncTy)), "@luau");
     }
 
     finalizeGlobalBindings(globals.globalScope);
@@ -478,11 +480,11 @@ void registerBuiltinGlobals(Frontend& frontend, GlobalTypes& globals, bool typeC
             }
         );
 
-        TypeId assertTy = arena.addType(
-            FunctionType{
-                {genericT}, {}, arena.addTypePack(TypePack{{genericT, builtinTypes->optionalStringType}}), arena.addTypePack(TypePack{{refinedTy}})
-            }
-        );
+        FunctionType assertFuncTy{
+            {genericT}, {}, arena.addTypePack(TypePack{{genericT, builtinTypes->optionalStringType}}), arena.addTypePack(TypePack{{refinedTy}})
+        };
+        assertFuncTy.argNames = {FunctionArgument{"value", {}}, FunctionArgument{"errorMessage", {}}};
+        TypeId assertTy = arena.addType(std::move(assertFuncTy));
         addGlobalBinding(globals, "assert", assertTy, "@luau");
     }
 
@@ -500,18 +502,22 @@ void registerBuiltinGlobals(Frontend& frontend, GlobalTypes& globals, bool typeC
             // but it'll be ok for now.
             TypeId genericTy = arena.addType(GenericType{globalScope, "T", Polarity::Mixed});
             TypePackId thePack = arena.addTypePack({genericTy});
-            TypeId idTyWithMagic = arena.addType(FunctionType{{genericTy}, {}, thePack, thePack});
+            FunctionType freezeFuncTy{{genericTy}, {}, thePack, thePack};
+            freezeFuncTy.argNames = {FunctionArgument{"t", {}}};
+            TypeId idTyWithMagic = arena.addType(std::move(freezeFuncTy));
             ttv->props["freeze"] = makeProperty(idTyWithMagic, "@luau/global/table.freeze");
 
-            TypeId idTy = arena.addType(FunctionType{{genericTy}, {}, thePack, thePack});
+            FunctionType cloneFuncTy{{genericTy}, {}, thePack, thePack};
+            cloneFuncTy.argNames = {FunctionArgument{"t", {}}};
+            TypeId idTy = arena.addType(std::move(cloneFuncTy));
 
             ttv->props["clone"] = makeProperty(idTy, "@luau/global/table.clone");
         }
         else
         {
             // tabTy is a generic table type which we can't express via declaration syntax yet
-            ttv->props["freeze"] = makeProperty(makeFunction(arena, std::nullopt, {tabTy}, {tabTy}), "@luau/global/table.freeze");
-            ttv->props["clone"] = makeProperty(makeFunction(arena, std::nullopt, {tabTy}, {tabTy}), "@luau/global/table.clone");
+            ttv->props["freeze"] = makeProperty(makeFunction(arena, std::nullopt, {tabTy}, {"t"}, {tabTy}), "@luau/global/table.freeze");
+            ttv->props["clone"] = makeProperty(makeFunction(arena, std::nullopt, {tabTy}, {"t"}, {tabTy}), "@luau/global/table.clone");
         }
 
         ttv->props["getn"].deprecated = true;
@@ -1189,12 +1195,13 @@ TypeId makeStringMetatable(NotNull<BuiltinTypes> builtinTypes, SolverMode mode)
 
 
     FunctionType formatFTV{arena->addTypePack(TypePack{{stringType}, variadicTailPack}), oneStringPack};
+    formatFTV.argNames = {FunctionArgument{"s", {}}};
     formatFTV.isCheckedFunction = true;
     const TypeId formatFn = arena->addType(std::move(formatFTV));
     attachMagicFunction(formatFn, std::make_shared<MagicFormat>());
 
 
-    const TypeId stringToStringType = makeFunction(*arena, std::nullopt, {}, {}, {stringType}, {}, {stringType}, /* checked */ true);
+    const TypeId stringToStringType = makeFunction(*arena, std::nullopt, {}, {}, {stringType}, {"s"}, {stringType}, /* checked */ true);
 
     const TypeId replArgType = arena->addType(
         UnionType{
@@ -1203,15 +1210,32 @@ TypeId makeStringMetatable(NotNull<BuiltinTypes> builtinTypes, SolverMode mode)
              makeFunction(*arena, std::nullopt, {}, {}, {stringType}, {}, {stringType}, /* checked */ false)}
         }
     );
-    const TypeId gsubFunc =
-        makeFunction(*arena, stringType, {}, {}, {stringType, replArgType, optionalNumber}, {}, {stringType, numberType}, /* checked */ false);
-    const TypeId gmatchFunc =
-        makeFunction(*arena, stringType, {}, {}, {stringType}, {}, {arena->addType(FunctionType{emptyPack, stringVariadicList})}, /* checked */ true);
+    const TypeId gsubFunc = makeFunction(
+        *arena,
+        std::nullopt,
+        {},
+        {},
+        {stringType, stringType, replArgType, optionalNumber},
+        {"s", "pattern", "repl", "n"},
+        {stringType, numberType},
+        /* checked */ false
+    );
+    const TypeId gmatchFunc = makeFunction(
+        *arena,
+        std::nullopt,
+        {},
+        {},
+        {stringType, stringType},
+        {"s", "pattern"},
+        {arena->addType(FunctionType{emptyPack, stringVariadicList})},
+        /* checked */ true
+    );
     attachMagicFunction(gmatchFunc, std::make_shared<MagicGmatch>());
 
     FunctionType matchFuncTy{
         arena->addTypePack({stringType, stringType, optionalNumber}), arena->addTypePack(TypePackVar{VariadicTypePack{stringType}})
     };
+    matchFuncTy.argNames = {FunctionArgument{"s", {}}, FunctionArgument{"pattern", {}}, FunctionArgument{"init", {}}};
     matchFuncTy.isCheckedFunction = true;
     const TypeId matchFunc = arena->addType(std::move(matchFuncTy));
     attachMagicFunction(matchFunc, std::make_shared<MagicMatch>());
@@ -1220,12 +1244,19 @@ TypeId makeStringMetatable(NotNull<BuiltinTypes> builtinTypes, SolverMode mode)
         arena->addTypePack({stringType, stringType, optionalNumber, optionalBoolean}),
         arena->addTypePack(TypePack{{optionalNumber, optionalNumber}, stringVariadicList})
     };
+    findFuncTy.argNames = {
+        FunctionArgument{"s", {}},
+        FunctionArgument{"pattern", {}},
+        FunctionArgument{"init", {}},
+        FunctionArgument{"plain", {}},
+    };
     findFuncTy.isCheckedFunction = true;
     const TypeId findFunc = arena->addType(std::move(findFuncTy));
     attachMagicFunction(findFunc, std::make_shared<MagicFind>());
 
     // string.byte : string -> number? -> number? -> ...number
     FunctionType stringDotByte{arena->addTypePack({stringType, optionalNumber, optionalNumber}), numberVariadicList};
+    stringDotByte.argNames = {FunctionArgument{"s", {}}, FunctionArgument{"i", {}}, FunctionArgument{"j", {}}};
     stringDotByte.isCheckedFunction = true;
 
     // string.char : .... number -> string
@@ -1237,7 +1268,14 @@ TypeId makeStringMetatable(NotNull<BuiltinTypes> builtinTypes, SolverMode mode)
         arena->addTypePack(TypePack{{stringType, stringType, optionalNumber}}),
         variadicTailPack,
     };
+    stringDotUnpack.argNames = {FunctionArgument{"format", {}}, FunctionArgument{"s", {}}, FunctionArgument{"pos", {}}};
     stringDotUnpack.isCheckedFunction = true;
+
+    FunctionType stringDotPack{
+        arena->addTypePack(TypePack{{stringType}, variadicTailPack}),
+        oneStringPack,
+    };
+    stringDotPack.argNames = {FunctionArgument{"format", {}}};
 
     TableType::Props stringLib = {
         {"byte", {arena->addType(std::move(stringDotByte))}},
@@ -1246,21 +1284,21 @@ TypeId makeStringMetatable(NotNull<BuiltinTypes> builtinTypes, SolverMode mode)
         {"format", {formatFn}}, // FIXME
         {"gmatch", {gmatchFunc}},
         {"gsub", {gsubFunc}},
-        {"len", {makeFunction(*arena, stringType, {}, {}, {}, {}, {numberType}, /* checked */ true)}},
+        {"len", {makeFunction(*arena, std::nullopt, {}, {}, {stringType}, {"s"}, {numberType}, /* checked */ true)}},
         {"lower", {stringToStringType}},
         {"match", {matchFunc}},
-        {"rep", {makeFunction(*arena, stringType, {}, {}, {numberType}, {}, {stringType}, /* checked */ true)}},
+        {"rep", {makeFunction(*arena, std::nullopt, {}, {}, {stringType, numberType}, {"s", "n"}, {stringType}, /* checked */ true)}},
         {"reverse", {stringToStringType}},
-        {"sub", {makeFunction(*arena, stringType, {}, {}, {numberType, optionalNumber}, {}, {stringType}, /* checked */ true)}},
+        {"sub", {makeFunction(*arena, std::nullopt, {}, {}, {stringType, numberType, optionalNumber}, {"s", "i", "j"}, {stringType}, /* checked */ true)}},
         {"upper", {stringToStringType}},
         {"split",
          {makeFunction(
              *arena,
-             stringType,
+             std::nullopt,
              {},
              {},
-             {optionalString},
-             {},
+             {stringType, optionalString},
+             {"s", "separator"},
              {arena->addType(
                  TableType{
                      {}, TableIndexer{numberType, stringType}, TypeLevel{}, TableState::Sealed
@@ -1268,14 +1306,8 @@ TypeId makeStringMetatable(NotNull<BuiltinTypes> builtinTypes, SolverMode mode)
              )},
              /* checked */ true
          )}},
-        {"pack",
-         {arena->addType(
-             FunctionType{
-                 arena->addTypePack(TypePack{{stringType}, variadicTailPack}),
-                 oneStringPack,
-             }
-         )}},
-        {"packsize", {makeFunction(*arena, stringType, {}, {}, {}, {}, {numberType}, /* checked */ true)}},
+        {"pack", {arena->addType(std::move(stringDotPack))}},
+        {"packsize", {makeFunction(*arena, std::nullopt, {}, {}, {stringType}, {"format"}, {numberType}, /* checked */ true)}},
         {"unpack", {arena->addType(std::move(stringDotUnpack))}},
     };
 

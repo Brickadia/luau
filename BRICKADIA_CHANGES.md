@@ -214,6 +214,76 @@ Upstream reports "Module does not return exactly 1 value"; the new solver types 
 `nil` instead, matching Brickadia's runtime require, and `require_module_that_does_not_export`
 expects that. The old solver is unchanged.
 
+## Language server display
+
+What `toString` and autocomplete show for Brickadia's definitions in the language server. None of
+it changes what type checks, except the string library's signatures below.
+
+### Alias names on non-table types
+
+Upstream keeps an alias's name only on table types, so `AssetId<Thing>` (`type AssetId<T> = string`)
+prints as `string` in hover and autocomplete. With the flag `DebugLuauAliasOrigins` set, a `Type`
+carries a `TypeAliasOrigin`, the alias's name and the arguments it was instantiated with, and
+`toString` prints that in place of the expansion wherever it would print a table alias's name.
+The flag is off by default and nothing enables it but its owner: the `Debug` prefix keeps it out
+of `--fflags=true` and of the hosts' "every `Luau*` flag" rule. The language server sets it at
+startup, before it loads definitions. `ToStringOptions::aliasNames` defaults to the flag and turns
+the printing off for one call.
+
+The name goes on a copy of the aliased type, made for the alias (`ConstraintGenerator`) or for one
+instantiation of it (`ConstraintSolver`'s alias expansion), never on the aliased type itself, which
+other code shares. Only kinds that are compared by structure are copied (`canCarryAliasOrigin`):
+primitives other than `nil`, singletons, functions, unions, intersections and negations. An alias
+of an extern type or of a generic stays that type, and aliases of `any`, `unknown`, `never` and
+`nil` stay the builtin types, which the solver compares by pointer. Those print as their expansion,
+as do aliases of `typeof` and of type functions, which resolve after the alias is made. `Clone` and
+`Substitution` carry the origin and treat its arguments as children.
+
+With the flag set, an aliased primitive is not the builtin type's node
+(`follow(ty) == builtinTypes->numberType` is false for `type N = number`), and a definition file's
+alias of a builtin gets a documentation symbol of its own. Without it the type graph is upstream's.
+
+### Layout of unions, intersections and tables
+
+With `useLineBreaks`, the alternatives of a union or the parts of an intersection that exceed
+`compositeTypesSingleLineLimit` still share a line while it stays within 80 characters. Otherwise
+each takes a line, indented under what it belongs to, and the parentheses around an optional's
+alternatives stand on lines of their own. Overloaded functions always take a line each.
+`complex_unions_printed_on_multiple_lines`, `complex_intersections_printed_on_multiple_lines` and
+`overloaded_functions_always_printed_on_multiple_lines` expect that.
+
+`ToStringOptions::declarationOrder` prints a table's properties in the order they were declared
+in, when every property records where it was declared. With `hideTableAliasExpansions`, named
+tables are not searched for cycles even when `exhaustive` is set.
+
+### Builtin parameter names and the string library
+
+The builtin functions that `BuiltinDefinitions.cpp` builds by hand name their parameters
+(`next(t, i)`, `setmetatable(t, mt)`, `assert(value, errorMessage)`, `string.find(s, pattern, ...)`),
+so signature help shows them.
+
+The string library's functions that upstream types with a self type (`len`, `rep`, `sub`, `split`,
+`gsub`, `gmatch`, `packsize`) take a named first parameter instead, as `byte` and `find` already
+did. This one changes checking: the expected type of each argument now lines up with its
+parameter (a `gsub` replacement function is checked against the `repl` parameter), and
+autocomplete marks `string:sub` as the wrong way to index, like `string:byte`;
+`library_self_calls_are_invalid` expects that.
+
+### Documentation symbols of definition files
+
+`generateDocumentationSymbols` gave symbols to a global's own properties only. It now follows the
+type and recurses into the tables and intersections its properties hold. A named table gets
+`<package>/globaltype/<Name>` unless it already has a symbol, an unnamed one continues its
+property's path, and a visited set stops at cycles.
+
+### Implicit self
+
+`ToStringOptions::hideFunctionSelfArgument` drops the first parameter of any function, not only
+one with `hasSelf`, which is what a method call or `__call` passes implicitly. Autocomplete treats
+a function whose first parameter is named `self` as a method, which covers methods declared in
+table types, and when it suggests replacing `.` with `:` its parentheses recommendation counts the
+implicit self.
+
 ## Testing
 
 Each change's own tests live in `tests/Brickadia.<Change>.test.cpp` (Luau.Conformance) or

@@ -57,6 +57,7 @@ struct FindCyclicTypes final : TypeVisitor
     FindCyclicTypes& operator=(const FindCyclicTypes&) = delete;
 
     bool exhaustive = false;
+    bool aliasNames = false;
     Luau::DenseHashSet<TypeId> visited;
     Luau::DenseHashSet<TypePackId> visitedPacks;
     std::set<TypeId> cycles;
@@ -74,7 +75,21 @@ struct FindCyclicTypes final : TypeVisitor
 
     bool visit(TypeId ty) override
     {
-        return visited.try_insert(ty);
+        if (!visited.try_insert(ty))
+            return false;
+
+        if (aliasNames && ty->aliasOrigin)
+        {
+            for (TypeId itp : ty->aliasOrigin->typeParams)
+                traverse(itp);
+
+            for (TypePackId itp : ty->aliasOrigin->typePackParams)
+                traverse(itp);
+
+            return exhaustive;
+        }
+
+        return true;
     }
 
     bool visit(TypePackId tp) override
@@ -124,10 +139,11 @@ struct FindCyclicTypes final : TypeVisitor
 };
 
 template<typename TID>
-void findCyclicTypes(std::set<TypeId>& cycles, std::set<TypePackId>& cycleTPs, TID ty, bool exhaustive)
+void findCyclicTypes(std::set<TypeId>& cycles, std::set<TypePackId>& cycleTPs, TID ty, bool exhaustive, bool aliasNames)
 {
     FindCyclicTypes fct;
     fct.exhaustive = exhaustive;
+    fct.aliasNames = aliasNames;
     fct.traverse(ty);
 
     cycles = std::move(fct.cycles);
@@ -391,6 +407,28 @@ struct TypeStringifier
         if (auto p = state.cycleNames.find(tv))
         {
             state.emit(*p);
+            return;
+        }
+
+        // [BR] Non-table type aliases keep their name and instantiated arguments whenever aliases are not expanded.
+        if (tv->aliasOrigin && state.opts.aliasNames && (!state.exhaustive || state.opts.hideTableAliasExpansions))
+        {
+            if (state.opts.scope)
+            {
+                auto [success, moduleName] = canUseTypeNameInScope(state.opts.scope, tv->aliasOrigin->name);
+
+                if (!success)
+                    state.result.invalid = true;
+
+                if (moduleName)
+                {
+                    state.emit(*moduleName);
+                    state.emit(".");
+                }
+            }
+
+            state.emitAndRecordSpan(tv->aliasOrigin->name, tv);
+            stringify(tv->aliasOrigin->typeParams, tv->aliasOrigin->typePackParams);
             return;
         }
 
@@ -857,10 +895,37 @@ struct TypeStringifier
             comma = true;
         }
 
+        // [BR] The properties in declaration order, where every one of them records where it was declared.
+        std::vector<const TableType::Props::value_type*> props;
+        props.reserve(ttv.props.size());
+        bool declared = state.opts.declarationOrder;
+
+        for (const auto& entry : ttv.props)
+        {
+            props.push_back(&entry);
+            declared = declared && (entry.second.typeLocation || entry.second.location);
+        }
+
+        if (declared)
+        {
+            std::stable_sort(
+                props.begin(),
+                props.end(),
+                [](const TableType::Props::value_type* a, const TableType::Props::value_type* b)
+                {
+                    const Location& la = a->second.typeLocation ? *a->second.typeLocation : *a->second.location;
+                    const Location& lb = b->second.typeLocation ? *b->second.typeLocation : *b->second.location;
+                    return la.begin < lb.begin;
+                }
+            );
+        }
+
         size_t index = 0;
         size_t oldLength = state.result.name.length();
-        for (const auto& [name, prop] : ttv.props)
+        for (const TableType::Props::value_type* entry : props)
         {
+            const auto& [name, prop] = *entry;
+
             if (comma)
             {
                 state.emit(",");
@@ -926,6 +991,39 @@ struct TypeStringifier
         state.emit("*no-refine*");
     }
 
+    // [BR] True if the parts of a union or intersection are short enough to share a line.
+    static bool fitsOnOneLine(const std::vector<ElementResult>& results)
+    {
+        size_t length = 0;
+
+        for (const ElementResult& elem : results)
+        {
+            if (elem.str.find('\n') != std::string::npos)
+                return false;
+
+            length += elem.str.length() + 3;
+        }
+
+        return length <= 80;
+    }
+
+    // [BR] Flattens nested unions without descending into named union aliases when aliases are preserved.
+    static void collectUnionOptions(const UnionType& uv, bool stopAtAlias, std::vector<TypeId>& out, std::set<const UnionType*>& seen)
+    {
+        if (!seen.insert(&uv).second)
+            return;
+
+        for (TypeId el : uv.options)
+        {
+            el = follow(el);
+
+            if (auto nested = get<UnionType>(el); nested && !(stopAtAlias && el->aliasOrigin))
+                collectUnionOptions(*nested, stopAtAlias, out, seen);
+            else
+                out.push_back(el);
+        }
+    }
+
     void operator()(TypeId, const UnionType& uv)
     {
         if (state.hasSeen(&uv))
@@ -937,17 +1035,32 @@ struct TypeStringifier
 
         LUAU_ASSERT(uv.options.size() > 1);
 
+        const bool showAlias = state.opts.aliasNames && (!state.exhaustive || state.opts.hideTableAliasExpansions);
+        std::vector<TypeId> options;
+        std::set<const UnionType*> seenUnions;
+        collectUnionOptions(uv, showAlias, options, seenUnions);
+
         bool optional = false;
         bool hasNonNilDisjunct = false;
+
+        // [BR] Alternatives that take a line each are indented under what they belong to.
+        size_t disjuncts = 0;
+        for (TypeId el : options)
+        {
+            if (!state.opts.useQuestionMarks || !isNil(el))
+                ++disjuncts;
+        }
+
+        const bool indentAlternatives = state.opts.useLineBreaks && disjuncts > state.opts.compositeTypesSingleLineLimit;
+        if (indentAlternatives)
+            state.indent();
 
         std::vector<ElementResult> results = {};
         size_t resultsLength = 0;
         bool lengthLimitHit = false;
 
-        for (auto el : &uv)
+        for (TypeId el : options)
         {
-            el = follow(el);
-
             if (state.opts.useQuestionMarks && isNil(el))
             {
                 optional = true;
@@ -961,7 +1074,8 @@ struct TypeStringifier
             std::string saved = std::move(state.result.name);
             size_t savedSpansSize = state.result.typeSpans.size();
 
-            bool needParens = !state.cycleNames.contains(el) && (get<IntersectionType>(el) != nullptr || get<FunctionType>(el) != nullptr);
+            bool needParens = !state.cycleNames.contains(el) && !(showAlias && el->aliasOrigin) &&
+                              (get<IntersectionType>(el) != nullptr || get<FunctionType>(el) != nullptr);
 
             if (needParens)
                 state.emit("(");
@@ -1001,11 +1115,21 @@ struct TypeStringifier
                 }
             );
 
+        // [BR] Alternatives over the limit still share a line while that line stays short.
+        bool shouldPlaceOnNewlines = results.size() > state.opts.compositeTypesSingleLineLimit;
+        if (indentAlternatives)
+            shouldPlaceOnNewlines = !fitsOnOneLine(results);
+
+        // [BR] Parentheses around alternatives that take a line each stand on lines of their own.
+        const bool blockAlternatives = indentAlternatives && shouldPlaceOnNewlines && optional && results.size() > 1;
+
         if (optional && results.size() > 1)
             state.emit("(");
 
+        if (blockAlternatives)
+            state.newline();
+
         bool first = true;
-        bool shouldPlaceOnNewlines = results.size() > state.opts.compositeTypesSingleLineLimit;
         for (ElementResult& elem : results)
         {
             if (!first)
@@ -1024,6 +1148,12 @@ struct TypeStringifier
 
             first = false;
         }
+
+        if (indentAlternatives)
+            state.dedent();
+
+        if (blockAlternatives)
+            state.newline();
 
         if (optional)
         {
@@ -1051,6 +1181,14 @@ struct TypeStringifier
         size_t resultsLength = 0;
         bool lengthLimitHit = false;
 
+        // [BR] Parts that take a line each are indented under what they belong to.
+        const bool indentParts =
+            state.opts.useLineBreaks && (uv.parts.size() > state.opts.compositeTypesSingleLineLimit || isOverloadedFunction(ty));
+        if (indentParts)
+            state.indent();
+
+        const bool showAlias = state.opts.aliasNames && (!state.exhaustive || state.opts.hideTableAliasExpansions);
+
         for (auto el : uv.parts)
         {
             el = follow(el);
@@ -1058,7 +1196,8 @@ struct TypeStringifier
             std::string saved = std::move(state.result.name);
             size_t savedSpansSize = state.result.typeSpans.size();
 
-            bool needParens = !state.cycleNames.contains(el) && (get<UnionType>(el) != nullptr || get<FunctionType>(el) != nullptr);
+            bool needParens = !state.cycleNames.contains(el) && !(showAlias && el->aliasOrigin) &&
+                              (get<UnionType>(el) != nullptr || get<FunctionType>(el) != nullptr);
 
             if (needParens)
                 state.emit("(");
@@ -1100,6 +1239,8 @@ struct TypeStringifier
 
         bool first = true;
         bool shouldPlaceOnNewlines = results.size() > state.opts.compositeTypesSingleLineLimit || isOverloadedFunction(ty);
+        if (indentParts && !isOverloadedFunction(ty))
+            shouldPlaceOnNewlines = !fitsOnOneLine(results);
         for (ElementResult& elem : results)
         {
             if (!first)
@@ -1118,6 +1259,9 @@ struct TypeStringifier
 
             first = false;
         }
+
+        if (indentParts)
+            state.dedent();
     }
 
     void operator()(TypeId, const ErrorType& tv)
@@ -1538,9 +1682,9 @@ ToStringResult toStringDetailed(TypeId ty, ToStringOptions& opts)
     std::set<TypeId> cycles;
     std::set<TypePackId> cycleTPs;
 
-    findCyclicTypes(cycles, cycleTPs, ty, opts.exhaustive);
+    findCyclicTypes(cycles, cycleTPs, ty, opts.exhaustive && !opts.hideTableAliasExpansions, opts.aliasNames);
 
-    assignCycleNames(cycles, cycleTPs, state.cycleNames, state.cycleTpNames, opts.exhaustive);
+    assignCycleNames(cycles, cycleTPs, state.cycleNames, state.cycleTpNames, opts.exhaustive && !opts.hideTableAliasExpansions);
 
     TypeStringifier tvs{state};
 
@@ -1670,7 +1814,7 @@ ToStringResult toStringDetailed(TypePackId tp, ToStringOptions& opts)
     std::set<TypeId> cycles;
     std::set<TypePackId> cycleTPs;
 
-    findCyclicTypes(cycles, cycleTPs, tp, opts.exhaustive);
+    findCyclicTypes(cycles, cycleTPs, tp, opts.exhaustive, opts.aliasNames);
 
     assignCycleNames(cycles, cycleTPs, state.cycleNames, state.cycleTpNames, opts.exhaustive);
 
@@ -1800,8 +1944,8 @@ std::string toStringNamedFunction(const std::string& funcName, const FunctionTyp
     size_t idx = 0;
     while (argPackIter != end(ftv.argTypes))
     {
-        // ftv takes a self parameter as the first argument, skip it if specified in option
-        if (idx == 0 && ftv.hasSelf && opts.hideFunctionSelfArgument)
+        // When called as a method or __call, the first argument is passed implicitly.
+        if (idx == 0 && opts.hideFunctionSelfArgument)
         {
             ++argPackIter;
             ++idx;

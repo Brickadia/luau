@@ -281,17 +281,27 @@ TEST_CASE_FIXTURE(Fixture, "complex_intersections_printed_on_multiple_lines")
 {
     CheckResult result = check(R"(
         local a: string & number & boolean
+        local b: { anExtremelyLongFieldNameNumberOne: number } & { anExtremelyLongFieldNameNumberTwo: number } & { three: number }
     )");
 
     ToStringOptions opts;
     opts.useLineBreaks = true;
     opts.compositeTypesSingleLineLimit = 2;
 
+    // Parts over the limit share a line while it stays short.
+    CHECK_EQ("boolean & number & string", toString(requireType("a"), opts));
+
     CHECK_EQ(
-        "boolean\n"
-        "& number\n"
-        "& string",
-        toString(requireType("a"), opts)
+        "{\n"
+        "        anExtremelyLongFieldNameNumberOne: number\n"
+        "    }\n"
+        "    & {\n"
+        "        anExtremelyLongFieldNameNumberTwo: number\n"
+        "    }\n"
+        "    & {\n"
+        "        three: number\n"
+        "    }",
+        toString(requireType("b"), opts)
     );
 }
 
@@ -306,7 +316,7 @@ TEST_CASE_FIXTURE(Fixture, "overloaded_functions_always_printed_on_multiple_line
 
     CHECK_EQ(
         "((number) -> number)\n"
-        "& ((string) -> string)",
+        "    & ((string) -> string)",
         toString(requireType("a"), opts)
     );
 }
@@ -327,17 +337,21 @@ TEST_CASE_FIXTURE(Fixture, "complex_unions_printed_on_multiple_lines")
 {
     CheckResult result = check(R"(
         local a: string | number | boolean
+        local b: "anExtremelyLongStringSingletonNumberOne" | "anExtremelyLongStringSingletonNumberTwo" | "three"
     )");
 
     ToStringOptions opts;
     opts.compositeTypesSingleLineLimit = 2;
     opts.useLineBreaks = true;
 
+    // Alternatives over the limit share a line while it stays short.
+    CHECK_EQ("boolean | number | string", toString(requireType("a"), opts));
+
     CHECK_EQ(
-        "boolean\n"
-        "| number\n"
-        "| string",
-        toString(requireType("a"), opts)
+        "\"anExtremelyLongStringSingletonNumberOne\"\n"
+        "    | \"anExtremelyLongStringSingletonNumberTwo\"\n"
+        "    | \"three\"",
+        toString(requireType("b"), opts)
     );
 }
 

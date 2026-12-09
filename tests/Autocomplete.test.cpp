@@ -3862,10 +3862,9 @@ string:@1
     CHECK(ac.entryMap["char"].wrongIndexType == true);
     CHECK(ac.entryMap["char"].indexedWithSelf);
 
-    // We want the next test to evaluate to 'true', but we have to allow function defined with 'self' to be callable with ':'
-    // We may change the definition of the string metatable to not use 'self' types in the future (like byte/char/pack/unpack)
+    // [BR] The string library takes its string as a named first parameter, not a self type, so string:sub is as wrong as string:byte.
     REQUIRE(ac.entryMap.count("sub"));
-    CHECK(ac.entryMap["sub"].wrongIndexType == false);
+    CHECK(ac.entryMap["sub"].wrongIndexType == true);
     CHECK(ac.entryMap["sub"].indexedWithSelf);
 }
 

@@ -136,15 +136,23 @@ std::optional<Mode> parseMode(const std::vector<HotComment>& hotcomments)
     return std::nullopt;
 }
 
-static void generateDocumentationSymbols(TypeId ty, const std::string& rootName)
+static void generateDocumentationSymbols(
+    TypeId ty,
+    const std::string& rootName,
+    const std::string& packageName,
+    DenseHashSet<TypeId>& visited
+)
 {
+    ty = follow(ty);
+
     // TODO: What do we do in this situation? This means that the definition
     // file is exporting a type that is also a persistent type.
-    if (ty->persistent)
+    if (ty->persistent || visited.contains(ty))
     {
         return;
     }
 
+    visited.insert(ty);
     asMutable(ty)->documentationSymbol = rootName;
 
     if (TableType* ttv = getMutable<TableType>(ty))
@@ -156,7 +164,29 @@ static void generateDocumentationSymbols(TypeId ty, const std::string& rootName)
             n += rootName;
             n += ".";
             n += name;
-            prop.documentationSymbol = std::move(n);
+            prop.documentationSymbol = n;
+
+            if (prop.readTy)
+            {
+                TypeId propTy = follow(*prop.readTy);
+
+                if (TableType* nestedTtv = getMutable<TableType>(propTy))
+                {
+                    if (nestedTtv->name)
+                    {
+                        if (!propTy->documentationSymbol)
+                            generateDocumentationSymbols(propTy, packageName + "/globaltype/" + *nestedTtv->name, packageName, visited);
+                    }
+                    else if (nestedTtv->instantiatedTypeParams.empty() && nestedTtv->instantiatedTypePackParams.empty())
+                    {
+                        generateDocumentationSymbols(propTy, n, packageName, visited);
+                    }
+                }
+                else if (get<IntersectionType>(propTy))
+                {
+                    generateDocumentationSymbols(propTy, n, packageName, visited);
+                }
+            }
         }
     }
     else if (ExternType* etv = getMutable<ExternType>(ty))
@@ -169,6 +199,26 @@ static void generateDocumentationSymbols(TypeId ty, const std::string& rootName)
             n += ".";
             n += name;
             prop.documentationSymbol = std::move(n);
+        }
+    }
+    else if (IntersectionType* itv = getMutable<IntersectionType>(ty))
+    {
+        for (TypeId part : itv->parts)
+        {
+            TypeId followedPart = follow(part);
+
+            if (TableType* partTtv = getMutable<TableType>(followedPart))
+            {
+                if (partTtv->name)
+                {
+                    if (!followedPart->documentationSymbol)
+                        generateDocumentationSymbols(followedPart, packageName + "/globaltype/" + *partTtv->name, packageName, visited);
+                }
+                else if (partTtv->instantiatedTypeParams.empty() && partTtv->instantiatedTypePackParams.empty())
+                {
+                    generateDocumentationSymbols(followedPart, rootName, packageName, visited);
+                }
+            }
         }
     }
 }
@@ -211,7 +261,8 @@ static void persistCheckedTypes(ModulePtr checkedModule, GlobalTypes& globals, S
         documentationSymbol += infix;
         documentationSymbol += name;
 
-        generateDocumentationSymbols(globalTy, documentationSymbol);
+        DenseHashSet<TypeId> visited;
+        generateDocumentationSymbols(globalTy, documentationSymbol, packageName, visited);
         targetScope->bindings[globals.globalNames.names->getOrAdd(name.c_str())] = {globalTy, Location(), false, {}, documentationSymbol};
 
         typesToPersist.push_back(globalTy);
@@ -229,7 +280,8 @@ static void persistCheckedTypes(ModulePtr checkedModule, GlobalTypes& globals, S
         documentationSymbol += infix;
         documentationSymbol += name;
 
-        generateDocumentationSymbols(globalTy.type, documentationSymbol);
+        DenseHashSet<TypeId> visited;
+        generateDocumentationSymbols(globalTy.type, documentationSymbol, packageName, visited);
         targetScope->exportedTypeBindings[name] = globalTy;
 
         typesToPersist.push_back(globalTy.type);

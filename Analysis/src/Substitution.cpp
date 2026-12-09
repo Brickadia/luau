@@ -37,6 +37,8 @@ static TypeId shallowClone(TypeId ty, TypeArena& dest, const TxnLog* log)
             return dest.addType(a);
         else if constexpr (std::is_same_v<T, PrimitiveType>)
         {
+            if (ty->aliasOrigin)
+                return dest.addType(a);
             LUAU_ASSERT(ty->persistent);
             return ty;
         }
@@ -157,7 +159,10 @@ static TypeId shallowClone(TypeId ty, TypeArena& dest, const TxnLog* log)
 
     TypeId resTy = visit(go, ty->ty);
     if (resTy != ty)
+    {
         asMutable(resTy)->documentationSymbol = ty->documentationSymbol;
+        asMutable(resTy)->aliasOrigin = ty->aliasOrigin;
+    }
 
     return resTy;
 }
@@ -295,6 +300,14 @@ void Tarjan::visitChildren(TypeId ty, int index)
     {
         LUAU_ASSERT(ty->persistent || err->synthetic);
         visitChild(err->synthetic);
+    }
+
+    if (ty->aliasOrigin)
+    {
+        for (TypeId param : ty->aliasOrigin->typeParams)
+            visitChild(param);
+        for (TypePackId packParam : ty->aliasOrigin->typePackParams)
+            visitChild(packParam);
     }
 }
 
@@ -904,6 +917,14 @@ void Substitution::replaceChildren(TypeId ty)
     {
         LUAU_ASSERT(ty->persistent || err->synthetic);
         err->synthetic = replace(err->synthetic);
+    }
+
+    if (asMutable(ty)->aliasOrigin)
+    {
+        for (TypeId& param : asMutable(ty)->aliasOrigin->typeParams)
+            param = replace(param);
+        for (TypePackId& packParam : asMutable(ty)->aliasOrigin->typePackParams)
+            packParam = replace(packParam);
     }
 }
 

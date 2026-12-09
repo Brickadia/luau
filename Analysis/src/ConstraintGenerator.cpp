@@ -2341,6 +2341,16 @@ ControlFlow ConstraintGenerator::visit(const ScopePtr& scope, AstStatTypeAlias* 
         /* replaceErrorWithFresh */ false
     );
 
+    // [BR] A non-table alias names a copy of its type, never the type it resolved to, which other code may share.
+    TypeId resolvedTy = follow(ty);
+    const bool namesCopy = canCarryAliasOrigin(resolvedTy);
+    if (namesCopy)
+    {
+        TypeId cloned = arena->addType(resolvedTy->ty);
+        asMutable(cloned)->documentationSymbol = resolvedTy->documentationSymbol;
+        ty = cloned;
+    }
+
     TypeId aliasTy = bindingIt->second.type;
     LUAU_ASSERT(get<BlockedType>(aliasTy));
     if (occursCheck(aliasTy, ty))
@@ -2358,6 +2368,9 @@ ControlFlow ConstraintGenerator::visit(const ScopePtr& scope, AstStatTypeAlias* 
     std::vector<TypePackId> typePackParams;
     for (const auto& tpParam : createGenericPacks(defnScope, alias->genericPacks, /* useCache */ true, /* addTypes */ false))
         typePackParams.push_back(tpParam.second.tp);
+
+    if (namesCopy)
+        asMutable(ty)->aliasOrigin = TypeAliasOrigin{alias->name.value, typeParams, typePackParams};
 
     addConstraint(
         scope,

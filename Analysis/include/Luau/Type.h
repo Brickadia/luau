@@ -851,6 +851,14 @@ using TypeVariant = Unifiable::Variant<
     NoRefineType,
     TypeFunctionInstanceType>;
 
+// [BR] Preserves the name and instantiated arguments of a non-table type alias on its resolved Type.
+struct TypeAliasOrigin
+{
+    std::string name;
+    std::vector<TypeId> typeParams;
+    std::vector<TypePackId> typePackParams;
+};
+
 struct Type final
 {
     explicit Type(const TypeVariant& ty)
@@ -874,6 +882,7 @@ struct Type final
     {
         ty = rhs.ty;
         documentationSymbol = rhs.documentationSymbol;
+        aliasOrigin = rhs.aliasOrigin;
     }
 
     TypeVariant ty;
@@ -884,6 +893,7 @@ struct Type final
     bool persistent = false;
 
     std::optional<std::string> documentationSymbol;
+    std::optional<TypeAliasOrigin> aliasOrigin;
 
     // Pointer to the type arena that allocated this type.
     TypeArena* owningArena = nullptr;
@@ -1078,6 +1088,10 @@ public:
 
 void persist(TypeId ty);
 void persist(TypePackId tp);
+
+// [BR] True while DebugLuauAliasOrigins is set, for the kinds that are compared by structure.
+// A copy of one of those that carries a TypeAliasOrigin checks like the original.
+bool canCarryAliasOrigin(TypeId ty);
 
 const TypeLevel* getLevel(TypeId ty);
 TypeLevel* getMutableLevel(TypeId ty);
