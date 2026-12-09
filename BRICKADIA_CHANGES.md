@@ -284,6 +284,20 @@ a function whose first parameter is named `self` as a method, which covers metho
 table types, and when it suggests replacing `.` with `:` its parentheses recommendation counts the
 implicit self.
 
+## Userdata blocks without padding
+
+Upstream extends every userdata larger than 16 bytes to a multiple of 16, so that the data of any
+userdata of 16 bytes or more is 16-byte aligned. A 24-byte struct (`FVector`, `FRotator`: three
+doubles) then takes a 48-byte block. Here a block is its 16-byte header and the data as it is, so
+that struct takes 40 bytes and a 40-byte one takes 56 instead of 64. Larger sizes land in the size
+classes they did before.
+
+Data whose size is a multiple of 16 is still 16-byte aligned. That covers every C++ type that
+needs it, since a type's size is a multiple of its alignment. Other sizes are 8-byte aligned, so a
+host that keeps raw SIMD data in a userdata must size it in multiples of 16. Userdata with an
+inline destructor (`lua_newuserdatadtor`) keeps upstream's padding, because the destructor stored
+after the data makes its length no multiple of 16. `UserdataAlignment` expects both.
+
 ## Testing
 
 Each change's own tests live in `tests/Brickadia.<Change>.test.cpp` (Luau.Conformance) or

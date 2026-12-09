@@ -13,7 +13,7 @@ Udata* luaU_newudata(lua_State* L, size_t s, int tag)
 {
     if (s > MAXUSIZE)
         luaM_toobig(L, "userdata too big", MAXUSIZE);
-    Udata* u = luaM_newgcoudata(L, Udata, sizeudata(s), L->activememcat, LUA_TUSERDATA, tag);
+    Udata* u = luaM_newgcoudata(L, Udata, sizeudata(s, tag), L->activememcat, LUA_TUSERDATA, tag);
     luaC_init(L, u, LUA_TUSERDATA);
     u->len = int(s);
     u->metatable = NULL;
@@ -37,5 +37,5 @@ void luaU_freeudata(lua_State* L, Udata* u, lua_Page* page)
         dtor(L, u->data);
 
 
-    luaM_freegco(L, u, sizeudata(u->len), u->memcat, page);
+    luaM_freegco(L, u, sizeudata(u->len, u->tag), u->memcat, page);
 }

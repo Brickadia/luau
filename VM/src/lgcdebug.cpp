@@ -475,7 +475,7 @@ static void dumpclosure(FILE* f, Closure* cl)
 
 static void dumpudata(FILE* f, Udata* u)
 {
-    fprintf(f, "{\"type\":\"userdata\",\"cat\":%d,\"size\":%d,\"tag\":%d", u->memcat, int(sizeudata(u->len)), u->tag);
+    fprintf(f, "{\"type\":\"userdata\",\"cat\":%d,\"size\":%d,\"tag\":%d", u->memcat, int(sizeudata(u->len, u->tag)), u->tag);
 
     if (u->metatable)
     {
@@ -933,7 +933,7 @@ static void enumudata(EnumContext* ctx, Udata* u)
         }
     }
 
-    enumnode(ctx, obj2gco(u), sizeudata(u->len), name);
+    enumnode(ctx, obj2gco(u), sizeudata(u->len, u->tag), name);
 
     if (u->metatable)
         enumedge(ctx, obj2gco(u), obj2gco(u->metatable), "metatable");
