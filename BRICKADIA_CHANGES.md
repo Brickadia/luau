@@ -298,6 +298,31 @@ host that keeps raw SIMD data in a userdata must size it in multiples of 16. Use
 inline destructor (`lua_newuserdatadtor`) keeps upstream's padding, because the destructor stored
 after the data makes its length no multiple of 16. `UserdataAlignment` expects both.
 
+## Pages for userdata without destructors
+
+A script doing struct math makes a temporary userdata for every result. Upstream frees each one
+on its own: the sweep reads its type, looks up its tag's destructor and returns its block to its
+page. 0.749 gave heap-allocated vectors pages of their own, swept in one pass over the page, and
+the same is done here for userdata that needs nothing done to free it:
+
+```c
+void* lua_newuserdatataggedpod(lua_State* L, size_t sz, int tag);
+```
+
+It behaves as `lua_newuserdatataggedwithmetatable`, and the userdata it makes is an ordinary one
+to everything but the allocator: metatable, marking, mark callbacks and direct access are
+unchanged. Its block comes from a page set of its own (the `LUA_TUSERDATA` slot of
+`taggedpageset`, with `lua_Page::flags` 2), which `luaM_sweepudatapage` sweeps with upstream's
+vector page sweep, made to take the block size from the page.
+
+- The tag must never be given a destructor. The collector does not call it for these userdata;
+  only closing the state would.
+- They are accounted to memory category 0 by the size of their block, and the `onallocate` and
+  `onfree` callbacks are not called for them, as for vectors.
+- Data over 1008 bytes has no size class and comes from the ordinary pages.
+
+Brickadia's bindings allocate every bound struct without a C++ destructor this way.
+
 ## Testing
 
 Each change's own tests live in `tests/Brickadia.<Change>.test.cpp` (Luau.Conformance) or

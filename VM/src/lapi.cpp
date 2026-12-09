@@ -1714,6 +1714,27 @@ void* lua_newuserdatataggedwithmetatable(lua_State* L, size_t sz, int tag)
     return u->data;
 }
 
+void* lua_newuserdatataggedpod(lua_State* L, size_t sz, int tag)
+{
+    api_check(L, unsigned(tag) < LUA_UTAG_LIMIT);
+    api_check(L, L->global->udatagc[tag] == nullptr);
+    luaC_checkGC(L);
+    luaC_threadbarrier(L);
+    ensure_stack(L, 1);
+    Udata* u = luaU_newudatapod(L, sz, tag);
+
+    LUAU_ASSERT(!isblack(obj2gco(u)));
+
+    LuaTable* h = L->global->udatamt[tag];
+    api_check(L, h != nullptr);
+
+    u->metatable = h;
+
+    setuvalue(L, L->top, u);
+    api_incr_top(L);
+    return u->data;
+}
+
 void* lua_newuserdatadtor(lua_State* L, size_t sz, lua_Destructor dtor)
 {
     api_check(L, dtor != nullptr);

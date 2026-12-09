@@ -17,4 +17,6 @@
 #define sizeudata(len, tag) (offsetof(Udata, data) + ((tag) == UTAG_IDTOR && (len) > 16 ? (((len) + 15) & ~15) : (len)))
 
 LUAI_FUNC Udata* luaU_newudata(lua_State* L, size_t s, int tag);
+// [BR] As luaU_newudata, from the pages of userdata without destructors. The tag must never be given one.
+LUAI_FUNC Udata* luaU_newudatapod(lua_State* L, size_t s, int tag);
 LUAI_FUNC void luaU_freeudata(lua_State* L, Udata* u, struct lua_Page* page);

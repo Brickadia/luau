@@ -222,6 +222,8 @@ typedef void (*lua_Destructor)(lua_State* L, void* userdata);
 LUA_API void lua_pushlightuserdatatagged(lua_State* L, void* p, int tag);
 LUA_API void* lua_newuserdatatagged(lua_State* L, size_t sz, int tag);
 LUA_API void* lua_newuserdatataggedwithmetatable(lua_State* L, size_t sz, int tag); // metatable fetched with lua_getuserdatametatable
+// As lua_newuserdatataggedwithmetatable, allocated and collected faster. The tag must never be given a destructor.
+LUA_API void* lua_newuserdatataggedpod(lua_State* L, size_t sz, int tag);
 LUA_API void* lua_newuserdatadtor(lua_State* L, size_t sz, lua_Destructor dtor);
 
 LUA_API void* lua_newbuffer(lua_State* L, size_t sz);

@@ -67,3 +67,9 @@ LUAI_FUNC void luaM_visitgco(lua_State* L, void* context, bool (*visitor)(void* 
 LUAI_FUNC struct LuauVector* luaM_newvector(lua_State* L, double x, double y, double z, double w);
 LUAI_FUNC void luaM_freevector(lua_State* L, struct LuauVector* v, lua_Page* page);
 LUAI_FUNC int luaM_sweepvectorpage(lua_State* L, lua_Page* page, uint8_t deadmask, uint8_t newwhite);
+
+// [BR] Userdata without a destructor has pages of its own, which are swept without looking at each block.
+// luaM_newgcoudatapod returns NULL for a size that has no size class. luaM_freeudata frees a block of either kind of page.
+LUAI_FUNC GCObject* luaM_newgcoudatapod(lua_State* L, size_t nsize);
+LUAI_FUNC void luaM_freeudata(lua_State* L, GCObject* block, size_t osize, uint8_t memcat, lua_Page* page);
+LUAI_FUNC int luaM_sweepudatapage(lua_State* L, lua_Page* page, uint8_t deadmask, uint8_t newwhite);

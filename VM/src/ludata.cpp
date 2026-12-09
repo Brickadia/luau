@@ -22,6 +22,24 @@ Udata* luaU_newudata(lua_State* L, size_t s, int tag)
     return u;
 }
 
+Udata* luaU_newudatapod(lua_State* L, size_t s, int tag)
+{
+    LUAU_ASSERT(unsigned(tag) < LUA_UTAG_LIMIT && !L->global->udatagc[tag]);
+
+    GCObject* block = s <= MAXUSIZE ? luaM_newgcoudatapod(L, sizeudata(s, tag)) : nullptr;
+
+    if (!block)
+        return luaU_newudata(L, s, tag);
+
+    Udata* u = cast_to(Udata*, block);
+    luaC_init(L, u, LUA_TUSERDATA);
+    u->memcat = 0;
+    u->len = int(s);
+    u->metatable = NULL;
+    u->tag = uint8_t(tag);
+    return u;
+}
+
 void luaU_freeudata(lua_State* L, Udata* u, lua_Page* page)
 {
     lua_Destructor dtor = nullptr;
@@ -37,5 +55,5 @@ void luaU_freeudata(lua_State* L, Udata* u, lua_Page* page)
         dtor(L, u->data);
 
 
-    luaM_freegco(L, u, sizeudata(u->len, u->tag), u->memcat, page);
+    luaM_freeudata(L, obj2gco(u), sizeudata(u->len, u->tag), u->memcat, page);
 }

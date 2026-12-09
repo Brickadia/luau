@@ -1204,6 +1204,9 @@ static size_t sweeppageset(lua_State* L, lua_Page*& pageset, size_t cost, size_t
         case LUA_TVECTOR:
             steps = luaM_sweepvectorpage(L, pageset, otherwhite(L->global), luaC_white(L->global));
             break;
+        case LUA_TUSERDATA:
+            steps = luaM_sweepudatapage(L, pageset, otherwhite(L->global), luaC_white(L->global));
+            break;
         default:
             LUAU_ASSERT(!"unexpected sweep pageset type");
             break;
