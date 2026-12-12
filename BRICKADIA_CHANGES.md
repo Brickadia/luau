@@ -323,6 +323,24 @@ vector page sweep, made to take the block size from the page.
 
 Brickadia's bindings allocate every bound struct without a C++ destructor this way.
 
+## Skip callable `__index` during load-time import resolution
+
+With a sandboxed environment (`safeenv`), `luau_load` pre-resolves `GETIMPORT`
+chains (`A.B.C`) into the prototype's constant table. Upstream runs
+`luaV_getimport` inside a `luaD_pcall`, which invokes callable `__index`
+metamethods during load and permanently caches whatever value they returned at
+load time. Brickadia exposes dynamic properties on global libraries through
+callable `__index` getters (such as `Game.uptime`), which must be evaluated on
+each access.
+
+`resolveImportSafe` now walks tables and table-valued `__index` chains directly
+(up to 100 steps to stop cycles) and leaves any import that reaches a non-table
+or callable `__index` unresolved (`nil` in the import slot), so `GETIMPORT`
+falls back to normal runtime lookup without calling `__index` at load time.
+Upstream's `gc.luau` and `LazyLoadReleasesOwner` (`ReentrantBuildOfLastStub`),
+which relied on load-time import resolution invoking `__index`, expect runtime
+evaluation instead.
+
 ## Testing
 
 Each change's own tests live in `tests/Brickadia.<Change>.test.cpp` (Luau.Conformance) or

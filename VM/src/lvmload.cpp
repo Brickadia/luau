@@ -169,49 +169,62 @@ static TString* readString(TempBuffer<TString*>& strings, const char* data, size
     return id == 0 ? NULL : strings[id - 1];
 }
 
+static const TValue* resolveStaticImportField(lua_State* L, const TValue* t, const TValue* key)
+{
+    for (int loop = 0; loop < 100; loop++)
+    {
+        if (!ttistable(t))
+            return nullptr;
+
+        LuaTable* h = hvalue(t);
+        const TValue* res = luaH_get(h, key);
+        if (!ttisnil(res))
+            return res;
+
+        // Callable __index getters (e.g. Game.uptime) are dynamic and must not be cached at load time.
+        const TValue* tm = fasttm(L, h->metatable, TM_INDEX);
+        if (tm == nullptr || !ttistable(tm))
+            return nullptr;
+
+        t = tm;
+    }
+
+    return nullptr;
+}
+
 static void resolveImportSafe(lua_State* L, LuaTable* env, TValue* k, uint32_t id)
 {
-    struct ResolveImport
+    luaD_checkstack(L, 1);
+
+    if (!env->safeenv)
     {
-        LuaTable* env;
-        TValue* k;
-        uint32_t id;
+        setnilvalue(L->top);
+        L->top++;
+        return;
+    }
 
-        static void run(lua_State* L, void* ud)
-        {
-            ResolveImport* self = static_cast<ResolveImport*>(ud);
+    int count = id >> 30;
+    LUAU_ASSERT(count > 0);
 
-            // note: we call getimport with nil propagation which means that accesses to table chains like A.B.C will resolve in nil
-            // this is technically not necessary but it reduces the number of exceptions when loading scripts that rely on getfenv/setfenv for global
-            // injection
-            // allocate a stack slot so that we can do table lookups
-            luaD_checkstack(L, 1);
-            setnilvalue(L->top);
-            L->top++;
+    TValue g;
+    sethvalue(L, &g, env);
 
-            luaV_getimport(L, self->env, self->k, L->top - 1, self->id, /* propagatenil= */ true);
-        }
-    };
+    const TValue* res = resolveStaticImportField(L, &g, &k[int(id >> 20) & 1023]);
+    if (res != nullptr && count >= 2)
+        res = resolveStaticImportField(L, res, &k[int(id >> 10) & 1023]);
+    if (res != nullptr && count >= 3)
+        res = resolveStaticImportField(L, res, &k[int(id) & 1023]);
 
-    ResolveImport ri = {env, k, id};
-    if (env->safeenv)
+    if (res != nullptr)
     {
-        // luaD_pcall will make sure that if any C/Lua calls during import resolution fail, the thread state is restored back
-        int oldTop = lua_gettop(L);
-        int status = luaD_pcall(L, &ResolveImport::run, &ri, savestack(L, L->top), 0);
-        LUAU_ASSERT(oldTop + 1 == lua_gettop(L)); // if an error occurred, luaD_pcall saves it on stack
-
-        if (status != 0)
-        {
-            // replace error object with nil
-            setnilvalue(L->top - 1);
-        }
+        setobj2s(L, L->top, res);
     }
     else
     {
         setnilvalue(L->top);
-        L->top++;
     }
+
+    L->top++;
 }
 
 static uint8_t remapUserdataType(uint8_t type, uint8_t* userdataRemapping, uint32_t count)

@@ -262,9 +262,10 @@ do
     end})
 
     local f = loadstring("local s = 'some' .. tostring(1); return gcimport.value, s")
-    assert(called)
+    assert(not called)
 
     local a, b = f()
+    assert(called)
     assert(a == "value" and b == "some1")
     gcimport = nil
   end

@@ -2473,11 +2473,10 @@ return value, reentered, releasedAtEntry, releasedDuringBuild
 
         REQUIRE(lua_pcall(L, 0, 4, 0) == 0);
         CHECK(lua_tonumber(L, -4) == 7);
-        // __index ran while read was still a stub, i.e. during its build
+        // Brickadia: callable __index does not run during load-time import resolution, so the lazy chunk finishes and releases before __index runs.
         REQUIRE(lua_toboolean(L, -3));
-        CHECK(lua_tonumber(L, -2) == 0);
-        // the inner build finished read, and the outer build still kept the bytecode alive
-        CHECK(lua_tonumber(L, -1) == 0);
+        CHECK(lua_tonumber(L, -2) == 1);
+        CHECK(lua_tonumber(L, -1) == 1);
         CHECK(releases == 1);
     }
 }
