@@ -341,6 +341,40 @@ Upstream's `gc.luau` and `LazyLoadReleasesOwner` (`ReentrantBuildOfLastStub`),
 which relied on load-time import resolution invoking `__index`, expect runtime
 evaluation instead.
 
+## Operator tracing hooks
+
+Brickadia traces terrain scripts by running them on symbolic userdata values inside the Luau VM.
+Luau metamethods cover arithmetic (`+`, `-`, `*`, `/`, `//`, `%`, `^`, unary `-`) but cannot
+intercept comparisons returning non-booleans, `not`, `and`/`or`, `if ... then ... else ...`
+expressions, dynamic table indexing by a userdata key, or builtin `LOP_FASTCALL` math calls.
+
+A new compile option enables operator tracing per chunk without changing the VM or bytecode format:
+
+```c
+// In lua_CompileOptions and Luau::CompileOptions:
+int traceOperators; // 0 by default
+```
+
+When `traceOperators` is non-zero, `Compiler` emits `LOP_GETIMPORT` calls (falling back to
+`LOP_GETGLOBAL` past import limits) to host-provided global hooks instead of the native comparison,
+branch, and dynamic-index instructions:
+
+- `<`, `<=`, `>`, `>=`, `==`, `~=` call `__br_lt`, `__br_le`, `__br_gt`, `__br_ge`, `__br_eq`,
+  `__br_ne` with `(lhs, rhs)`, and `not x` calls `__br_not(x)`.
+- `and`/`or` and `if cond then a else b` expressions (including `if local`) call `__br_branch(cond)`,
+  which returns `0` (static falsy), `1` (static truthy), or `2` (traced, must be truthy). Static
+  values short-circuit as normal; traced values evaluate both sides and merge through
+  `__br_and(l, r)`, `__br_or(l, r)`, or `__br_select(cond, a, b)`.
+- Non-constant `t[i]` reads (including compound assignment LHS) call `__br_index(t, i)` in place of
+  `LOP_GETTABLE`.
+- Non-constant statement conditions (`if`, `while`, `repeat`, including `if local`/`while local`)
+  pass through `__br_static(cond)` before jumping (and `if cond and false` does not elide `cond`),
+  allowing the host to reject traced conditions in imperative control flow.
+- `analyzeBuiltins` is skipped (both top-level and inlined) so calls like `math.sin` or `math.min`
+  go through the global `math` table rather than `LOP_FASTCALL`.
+
+When `traceOperators` is `0`, compiled bytecode is identical to upstream.
+
 ## Testing
 
 Each change's own tests live in `tests/Brickadia.<Change>.test.cpp` (Luau.Conformance) or

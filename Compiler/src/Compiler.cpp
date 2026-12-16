@@ -1299,7 +1299,8 @@ struct Compiler
         inlineFrames.push_back({func, oldLocals, target, targetCount, resultLocal});
 
         // this pass tracks which calls are builtins and can be compiled more efficiently
-        analyzeBuiltins(inlineBuiltins, globals, variables, options, func->body, names);
+        if (!options.traceOperators)
+            analyzeBuiltins(inlineBuiltins, globals, variables, options, func->body, names);
 
         // If we found new builtins, apply them, but record which expressions we changed so we can undo later
         if (!inlineBuiltins.empty())
@@ -2336,6 +2337,60 @@ struct Compiler
         return cid;
     }
 
+    void emitTraceHook(AstNode* node, const char* name, uint8_t target, std::initializer_list<uint8_t> args)
+    {
+        RegScope rs(this);
+        uint8_t base = allocReg(node, uint32_t(1 + args.size()));
+        LUAU_ASSERT(target != base);
+        BytecodeBuilder::StringRef gname{name, strlen(name)};
+        int32_t cid = bytecode.addConstantString(gname);
+        if (cid < 0)
+            CompileError::raise(node->location, "Exceeded constant limit; simplify the code to compile");
+
+        setDebugLine(node);
+
+        bool getGlobalFallback = true;
+        if (cid < 1024)
+        {
+            uint32_t iid = BytecodeBuilder::getImportId(cid);
+            int32_t importCid = bytecode.addImport(iid);
+            if (importCid >= 0 && importCid < 32768)
+            {
+                bytecode.emitAD(LOP_GETIMPORT, base, int16_t(importCid));
+                bytecode.emitAux(iid);
+                getGlobalFallback = false;
+            }
+        }
+
+        if (getGlobalFallback)
+        {
+            bytecode.emitABC(LOP_GETGLOBAL, base, 0, uint8_t(BytecodeBuilder::getStringHash(gname)));
+            bytecode.emitAux(cid);
+        }
+
+        uint8_t idx = 1;
+        for (uint8_t arg : args)
+        {
+            bytecode.emitABC(LOP_MOVE, uint8_t(base + idx), arg, 0);
+            ++idx;
+        }
+
+        bytecode.emitABC(LOP_CALL, base, uint8_t(1 + args.size()), 2);
+        bytecode.emitABC(LOP_MOVE, target, base, 0);
+    }
+
+    size_t emitJumpEqNum(AstNode* node, uint8_t reg, double num)
+    {
+        int32_t cid = bytecode.addConstantNumber(num);
+        if (cid < 0)
+            CompileError::raise(node->location, "Exceeded constant limit; simplify the code to compile");
+
+        size_t label = bytecode.emitLabel();
+        bytecode.emitAD(LOP_JUMPXEQKN, reg, 0);
+        bytecode.emitAux(uint32_t(cid));
+        return label;
+    }
+
     // compile expr to target temp register
     // if the expr (or not expr if onlyTruth is false) is truthy, jump via skipJump
     // if the expr (or not expr if onlyTruth is false) is falsy, fall through (target isn't guaranteed to be updated in this case)
@@ -2354,6 +2409,17 @@ struct Compiler
                 skipJump.push_back(bytecode.emitLabel());
                 bytecode.emitAD(LOP_JUMP, 0, 0);
             }
+            return;
+        }
+
+        if (options.traceOperators)
+        {
+            RegScope rs(this);
+            uint8_t reg = target ? *target : allocReg(node, 1u);
+            compileExprTemp(node, reg);
+            emitTraceHook(node, "__br_static", reg, {reg});
+            skipJump.push_back(bytecode.emitLabel());
+            bytecode.emitAD(onlyTruth ? LOP_JUMPIF : LOP_JUMPIFNOT, reg, 0);
             return;
         }
 
@@ -2507,6 +2573,44 @@ struct Compiler
             return;
         }
 
+        if (options.traceOperators)
+        {
+            uint8_t lr = allocReg(expr, 1u);
+            compileExprTemp(expr->left, lr);
+            uint8_t mode = allocReg(expr, 1u);
+            emitTraceHook(expr, "__br_branch", mode, {lr});
+
+            size_t skipRhs = emitJumpEqNum(expr, mode, and_ ? 0.0 : 1.0);
+            uint8_t rr = targetTemp ? target : allocReg(expr, 1u);
+            compileExprTemp(expr->right, rr);
+
+            size_t useRhs = emitJumpEqNum(expr, mode, and_ ? 1.0 : 0.0);
+            emitTraceHook(expr, and_ ? "__br_and" : "__br_or", target, {lr, rr});
+            size_t doneFromHook = bytecode.emitLabel();
+            bytecode.emitAD(LOP_JUMP, 0, 0);
+
+            size_t rhsLabel = 0;
+            size_t doneFromRhs = 0;
+            if (!targetTemp)
+            {
+                rhsLabel = bytecode.emitLabel();
+                bytecode.emitABC(LOP_MOVE, target, rr, 0);
+                doneFromRhs = bytecode.emitLabel();
+                bytecode.emitAD(LOP_JUMP, 0, 0);
+            }
+
+            size_t lhsLabel = bytecode.emitLabel();
+            bytecode.emitABC(LOP_MOVE, target, lr, 0);
+            size_t endLabel = bytecode.emitLabel();
+
+            patchJump(expr, skipRhs, lhsLabel);
+            patchJump(expr, useRhs, targetTemp ? endLabel : rhsLabel);
+            patchJump(expr, doneFromHook, endLabel);
+            if (!targetTemp)
+                patchJump(expr, doneFromRhs, endLabel);
+            return;
+        }
+
         // Note: two optimizations below can lead to inefficient codegen when the left hand side is a condition
         if (!isConditionFast(expr->left))
         {
@@ -2566,6 +2670,12 @@ struct Compiler
         }
 
         uint8_t re = compileExprAuto(expr->expr, rs);
+
+        if (options.traceOperators && expr->op == AstExprUnary::Op::Not)
+        {
+            emitTraceHook(expr, "__br_not", target, {re});
+            return;
+        }
 
         bytecode.emitABC(getUnaryOp(expr->op), target, re, 0);
     }
@@ -2682,6 +2792,38 @@ struct Compiler
         case AstExprBinary::CompareGt:
         case AstExprBinary::CompareGe:
         {
+            if (options.traceOperators)
+            {
+                const char* hook = nullptr;
+                switch (expr->op)
+                {
+                case AstExprBinary::CompareNe:
+                    hook = "__br_ne";
+                    break;
+                case AstExprBinary::CompareEq:
+                    hook = "__br_eq";
+                    break;
+                case AstExprBinary::CompareLt:
+                    hook = "__br_lt";
+                    break;
+                case AstExprBinary::CompareLe:
+                    hook = "__br_le";
+                    break;
+                case AstExprBinary::CompareGt:
+                    hook = "__br_gt";
+                    break;
+                case AstExprBinary::CompareGe:
+                    hook = "__br_ge";
+                    break;
+                default:
+                    LUAU_ASSERT(!"Unexpected comparison operation");
+                }
+                uint8_t rl = compileExprAuto(expr->left, rs);
+                uint8_t rr = compileExprAuto(expr->right, rs);
+                emitTraceHook(expr, hook, target, {rl, rr});
+                break;
+            }
+
             size_t jumpLabel = compileCompareJump(expr);
 
             // note: this skips over the next LOADB instruction because of "1" in the C slot
@@ -2724,11 +2866,88 @@ struct Compiler
         }
     }
 
+    void compileExprIfElseTraced(AstExprIfElse* expr, uint8_t target, bool targetTemp)
+    {
+        RegScope rs(this);
+        uint8_t cr = allocReg(expr, 1u);
+        uint8_t tr = allocReg(expr, 1u);
+        uint32_t allocpc = bytecode.getDebugPC();
+        compileExprTemp(expr->condition, cr);
+
+        size_t skipTrue = 0;
+        size_t takeTrue = 0;
+        {
+            RegScope modeScope(this);
+            uint8_t mode = allocReg(expr, 1u);
+            emitTraceHook(expr, "__br_branch", mode, {cr});
+
+            skipTrue = emitJumpEqNum(expr, mode, 0.0);
+
+            size_t oldLocals = localStack.size();
+            if (expr->conditionLocal)
+            {
+                uint8_t localReg = allocReg(expr, 1u);
+                bytecode.emitABC(LOP_MOVE, localReg, cr, 0);
+                pushLocal(expr->conditionLocal, localReg, allocpc);
+            }
+
+            compileExprTemp(expr->trueExpr, tr);
+
+            if (expr->conditionLocal)
+            {
+                closeLocals(oldLocals);
+                popLocals(oldLocals);
+            }
+
+            takeTrue = emitJumpEqNum(expr, mode, 1.0);
+        }
+
+        size_t falseLabel = bytecode.emitLabel();
+        uint8_t fr = targetTemp ? target : allocReg(expr, 1u);
+        compileExprTemp(expr->falseExpr, fr);
+
+        size_t takeFalse = bytecode.emitLabel();
+        bytecode.emitAD(LOP_JUMPIFNOT, cr, 0);
+
+        emitTraceHook(expr, "__br_select", target, {cr, tr, fr});
+        size_t doneFromHook = bytecode.emitLabel();
+        bytecode.emitAD(LOP_JUMP, 0, 0);
+
+        size_t useTrueLabel = bytecode.emitLabel();
+        bytecode.emitABC(LOP_MOVE, target, tr, 0);
+
+        size_t doneFromTrue = 0;
+        size_t useFalseLabel = 0;
+        if (!targetTemp)
+        {
+            doneFromTrue = bytecode.emitLabel();
+            bytecode.emitAD(LOP_JUMP, 0, 0);
+
+            useFalseLabel = bytecode.emitLabel();
+            bytecode.emitABC(LOP_MOVE, target, fr, 0);
+        }
+
+        size_t endLabel = bytecode.emitLabel();
+
+        patchJump(expr, skipTrue, falseLabel);
+        patchJump(expr, takeTrue, useTrueLabel);
+        patchJump(expr, takeFalse, targetTemp ? endLabel : useFalseLabel);
+        patchJump(expr, doneFromHook, endLabel);
+        if (!targetTemp)
+            patchJump(expr, doneFromTrue, endLabel);
+    }
+
     void compileExprIfElseLocal(AstExprIfElse* expr, uint8_t target, bool targetTemp)
     {
         LUAU_ASSERT(expr->conditionLocal);
 
         bool skipElse = isConstantTrue(expr->condition);
+        if (options.traceOperators && !skipElse)
+        {
+            compileExprIfElseTraced(expr, target, targetTemp);
+            return;
+        }
+
         size_t oldLocals = localStack.size();
         size_t elseJump = 0;
 
@@ -2786,6 +3005,10 @@ struct Compiler
             {
                 compileExpr(expr->falseExpr, target, targetTemp);
             }
+        }
+        else if (options.traceOperators)
+        {
+            compileExprIfElseTraced(expr, target, targetTemp);
         }
         else
         {
@@ -3315,10 +3538,17 @@ struct Compiler
             uint8_t rt = compileExprAuto(expr->expr, rs);
             uint8_t ri = compileExprAuto(expr->index, rs);
 
-            bytecode.emitABC(LOP_GETTABLE, target, rt, ri);
+            if (options.traceOperators)
+            {
+                emitTraceHook(expr, "__br_index", target, {rt, ri});
+            }
+            else
+            {
+                bytecode.emitABC(LOP_GETTABLE, target, rt, ri);
 
-            hintTemporaryExprRegType(expr->expr, rt, LBC_TYPE_TABLE, /* instLength */ 1);
-            hintTemporaryExprRegType(expr->index, ri, LBC_TYPE_NUMBER, /* instLength */ 1);
+                hintTemporaryExprRegType(expr->expr, rt, LBC_TYPE_TABLE, /* instLength */ 1);
+                hintTemporaryExprRegType(expr->index, ri, LBC_TYPE_NUMBER, /* instLength */ 1);
+            }
         }
     }
 
@@ -3910,6 +4140,12 @@ struct Compiler
             break;
 
         case LValue::Kind_IndexExpr:
+            if (!set && options.traceOperators)
+            {
+                emitTraceHook(targetExpr, "__br_index", reg, {lv.reg, lv.index});
+                break;
+            }
+
             bytecode.emitABC(set ? LOP_SETTABLE : LOP_GETTABLE, reg, lv.reg, lv.index);
 
             if (targetExpr)
@@ -4001,6 +4237,9 @@ struct Compiler
 
             if (!skipElse)
             {
+                if (options.traceOperators)
+                    emitTraceHook(stat->condition, "__br_static", reg, {reg});
+
                 elseJump = bytecode.emitLabel();
                 bytecode.emitAD(LOP_JUMPIFNOT, reg, 0);
             }
@@ -4055,12 +4294,15 @@ struct Compiler
         }
 
         // Optimization: condition is always false but isn't a constant => we only need the else body and condition's side effects
-        if (AstExprBinary* cand = stat->condition->as<AstExprBinary>(); cand && cand->op == AstExprBinary::And && isConstantFalse(cand->right))
+        if (!options.traceOperators)
         {
-            compileExprSide(cand->left);
-            if (stat->elsebody)
-                compileStat(stat->elsebody);
-            return;
+            if (AstExprBinary* cand = stat->condition->as<AstExprBinary>(); cand && cand->op == AstExprBinary::And && isConstantFalse(cand->right))
+            {
+                compileExprSide(cand->left);
+                if (stat->elsebody)
+                    compileStat(stat->elsebody);
+                return;
+            }
         }
 
         if (FFlag::LuauExperimentalIfLocalSyntax && stat->conditionLocal)
@@ -4165,6 +4407,9 @@ struct Compiler
 
         compileExprTemp(stat->condition, reg);
         pushLocal(stat->conditionLocal, reg, allocpc);
+
+        if (options.traceOperators)
+            emitTraceHook(stat->condition, "__br_static", reg, {reg});
 
         size_t exitJump = bytecode.emitLabel();
         bytecode.emitAD(LOP_JUMPIFNOT, reg, 0);
@@ -6269,7 +6514,8 @@ void compileOrThrow(BytecodeBuilder& bytecode, const ParseResult& parseResult, A
     if (options.optimizationLevel >= 1)
     {
         // this pass tracks which calls are builtins and can be compiled more efficiently
-        analyzeBuiltins(compiler.builtins, compiler.globals, compiler.variables, options, root, names);
+        if (!options.traceOperators)
+            analyzeBuiltins(compiler.builtins, compiler.globals, compiler.variables, options, root, names);
 
         // this pass determines which locals hold constant tables that are never mutated
         buildTableConstantMap(compiler.tableConstants, compiler.variables, root);

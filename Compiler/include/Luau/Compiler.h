@@ -73,6 +73,9 @@ struct CompileOptions
 
     // null-terminated array of library functions that should not be compiled into a built-in fastcall ("name" "lib.name")
     const char* const* disabledBuiltins = nullptr;
+
+    // 1 - lower comparisons, logical ops, if-expressions, and dynamic indexing through global __br_* hooks for expression tracing
+    int traceOperators = 0;
 };
 
 class CompileError : public std::exception
